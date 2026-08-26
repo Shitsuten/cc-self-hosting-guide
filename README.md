@@ -73,8 +73,12 @@ Ribose 连接到朋友自己的 Hub 时，聊天连通并不等于 APNs 已连�
 ```sh
 export CHANNEL_NATIVE_PUSH_BROKER_URL='https://push.example.com/native-push/v1'
 export CHANNEL_NATIVE_PUSH_TOKEN='发布者分配的频道 Token'
+# 可选后备：必须是无需登录即可读取的 HTTPS 图片；通常优先使用 App 内设置的头像
+export CHANNEL_ASSISTANT_AVATAR_URL='https://example.com/avatar.png'
 bun run hub.ts
 ```
+
+CC 回复会作为 iOS Communication Notification 发送：名称和头像优先读取测试者在 Ribose 里设置的 Assistant 身份，透明 PNG 会保留，右下角叠加 Ribose App 图标；点击后直接进入 CC。`CHANNEL_ASSISTANT_AVATAR_URL` 只在本机没有头像时作为后备。普通 Web Push 不受这个头像设置影响。
 
 配置完成后重启 Hub，再让测试者重新打开 Ribose；若 APNs 卡片仍显示错误，在 **Settings → Device & Privacy → Permissions & Device Data** 点击 **Retry**。TestFlight 构建必须注册为 `production` 环境。
 

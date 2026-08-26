@@ -136,8 +136,26 @@ function payloadFor(message) {
     aps.alert = { title: message.title || 'Ribose', body: message.body || '' };
     aps.sound = 'default';
   }
+  if (message.notification_style === 'communication' || message.image_url) {
+    aps['mutable-content'] = 1;
+  }
+  if (message.thread_id) aps['thread-id'] = String(message.thread_id);
+  if (message.category) aps.category = String(message.category);
+  const badge = Number(message.badge);
+  if (Number.isInteger(badge) && badge >= 0) aps.badge = badge;
   if (message.silent || message.command) aps['content-available'] = 1;
-  return { aps, command: message.command || undefined };
+  return {
+    aps,
+    url: message.url || 'satyricon://open',
+    command: message.command || undefined,
+    event_type: message.event_type || undefined,
+    entity_id: message.entity_id || undefined,
+    notification_style: message.notification_style || undefined,
+    sender_name: message.sender_name || undefined,
+    sender_avatar_url: message.sender_avatar_url || undefined,
+    conversation_id: message.conversation_id || undefined,
+    image_url: message.image_url || undefined,
+  };
 }
 
 function sendToDevice(device, message, config) {

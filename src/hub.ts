@@ -13,6 +13,7 @@
  *   CHANNEL_TMUX         — tmux session name (default: cc)
  *   CHANNEL_USER         — display name for the user (default: user)
  *   CHANNEL_ASSISTANT    — display name for CC (default: claude)
+ *   CHANNEL_ASSISTANT_AVATAR_URL — optional public HTTPS avatar used by iOS notifications
  *   CHANNEL_NATIVE_PUSH_BROKER_URL — Ribose APNs broker base URL (optional)
  *   CHANNEL_NATIVE_PUSH_TOKEN      — per-hub broker credential (optional)
  */
@@ -30,6 +31,7 @@ const PIN = process.env.CHANNEL_PIN ?? ''
 const TMUX_SESSION = process.env.CHANNEL_TMUX ?? 'cc'
 const USER_NAME = process.env.CHANNEL_USER ?? 'user'
 const ASSISTANT_NAME = process.env.CHANNEL_ASSISTANT ?? 'claude'
+const ASSISTANT_AVATAR_URL = process.env.CHANNEL_ASSISTANT_AVATAR_URL ?? ''
 const NATIVE_PUSH_BROKER_URL = (process.env.CHANNEL_NATIVE_PUSH_BROKER_URL ?? '').replace(/\/$/, '')
 const NATIVE_PUSH_TOKEN = process.env.CHANNEL_NATIVE_PUSH_TOKEN ?? ''
 const NATIVE_PUSH_ENABLED = Boolean(NATIVE_PUSH_BROKER_URL && NATIVE_PUSH_TOKEN)
@@ -157,7 +159,18 @@ async function sendNativePushNotification(title: string, body: string) {
       'Authorization': `Bearer ${NATIVE_PUSH_TOKEN}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ title, body }),
+    body: JSON.stringify({
+      title,
+      body,
+      url: 'ribose://cc',
+      event_type: 'cc_message',
+      notification_style: 'communication',
+      sender_name: title,
+      sender_avatar_url: ASSISTANT_AVATAR_URL || undefined,
+      conversation_id: 'cc',
+      thread_id: 'cc',
+      category: 'SATYRICON_MESSAGE',
+    }),
     signal: AbortSignal.timeout(10_000),
   })
   const result = await response.json() as { sent?: number; failed?: number; error?: string }
