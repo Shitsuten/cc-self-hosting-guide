@@ -155,10 +155,15 @@ async function sendNativePush(message) {
   const invalidTokens = new Set();
   let sent = 0;
   let failed = 0;
+  const errors = {};
   for (const device of selected) {
     const result = await sendToDevice(device, message, config);
     if (result.ok) sent += 1;
-    else failed += 1;
+    else {
+      failed += 1;
+      const reason = result.reason || (result.status ? `HTTP ${result.status}` : 'connection error');
+      errors[reason] = (errors[reason] || 0) + 1;
+    }
     if (result.status === 410 || (result.status === 400 && ['BadDeviceToken', 'DeviceTokenNotForTopic'].includes(result.reason))) {
       invalidTokens.add(`${device.bundle_id}:${device.device_token}`);
     }
@@ -171,6 +176,7 @@ async function sendNativePush(message) {
     failed,
     devices: survivors.filter(device => device.channel_id === channelId).length,
     channel_id: channelId,
+    errors,
   };
 }
 
