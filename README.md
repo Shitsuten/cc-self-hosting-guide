@@ -56,6 +56,8 @@ Hub（常驻进程，负责转发 + nudge + 终端视图）
 | [`src/package.json`](src/package.json) | 依赖声明 |
 | [`src/chrome-extension/`](src/chrome-extension/) | Chrome 侧边栏插件：提取网页内容发送给 CC |
 
+Ribose 和网页会向 Hub 上报前后台可见状态。原生 App 一进入后台，WebSocket 会尽量继续保持连接，但 Hub 已把它视为不活跃，因此下一条 CC 回复会立即走 APNs；90 秒活动超时只用于不支持该状态协议的旧客户端兜底。
+
 ```bash
 # 跑起来
 cd src && bun install

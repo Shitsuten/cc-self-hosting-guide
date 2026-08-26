@@ -183,6 +183,7 @@ async function sendNativePushNotification(title: string, body: string) {
 const clients = new Map<string, WebSocket>()
 const clientLastPong = new Map<string, number>()
 const clientLastActive = new Map<string, number>()
+const clientVisibility = new Map<string, boolean>()
 const ACTIVE_TIMEOUT = 90000
 let clientCounter = 0
 let messageCounter = _maxCounter
@@ -207,6 +208,17 @@ function broadcastStatus() {
   broadcast(JSON.stringify({ type: 'cc_status', alive: ccAlive }))
 }
 
+function hasActiveClient(): boolean {
+  const now = Date.now()
+  for (const [id, client] of clients) {
+    if (client.readyState !== WebSocket.OPEN) continue
+    const visible = clientVisibility.get(id)
+    if (visible === true) return true
+    if (visible === undefined && (now - (clientLastActive.get(id) ?? 0)) < ACTIVE_TIMEOUT) return true
+  }
+  return false
+}
+
 // --- Bridge (CC's MCP bridge connects here) ---
 let bridge: WebSocket | null = null
 
@@ -221,11 +233,7 @@ function handleBridgeMessage(raw: string) {
       setBusy(false)
       const msgId = `s_${++messageCounter}`
       const ts = new Date().toISOString()
-      let anyActive = false
-      const now = Date.now()
-      for (const [id, c] of clients) {
-        if (c.readyState === WebSocket.OPEN && (now - (clientLastActive.get(id) ?? 0)) < ACTIVE_TIMEOUT) anyActive = true
-      }
+      const anyActive = hasActiveClient()
       const unread = !anyActive
       addToHistory({ id: msgId, role: 'assistant', content: msg.text, ts, reply_to: msg.reply_to, unread: unread || undefined })
       const payload = JSON.stringify({
@@ -655,7 +663,10 @@ wss.on('connection', (ws) => {
       return
     }
     if (msg.type === 'visibility') {
-      if (msg.visible) clientLastActive.set(clientId, Date.now())
+      if (typeof msg.visible === 'boolean') {
+        clientVisibility.set(clientId, msg.visible)
+        if (msg.visible) clientLastActive.set(clientId, Date.now())
+      }
       return
     }
     if (msg.type === 'mark_read') {
@@ -670,8 +681,8 @@ wss.on('connection', (ws) => {
   })
 
   ws.on('pong', () => { clientLastPong.set(clientId, Date.now()) })
-  ws.on('close', () => { clients.delete(clientId); clientLastPong.delete(clientId); clientLastActive.delete(clientId); terminalSubs.delete(clientId) })
-  ws.on('error', () => { clients.delete(clientId); clientLastPong.delete(clientId); clientLastActive.delete(clientId) })
+  ws.on('close', () => { clients.delete(clientId); clientLastPong.delete(clientId); clientLastActive.delete(clientId); clientVisibility.delete(clientId); terminalSubs.delete(clientId) })
+  ws.on('error', () => { clients.delete(clientId); clientLastPong.delete(clientId); clientLastActive.delete(clientId); clientVisibility.delete(clientId) })
 
   if (authenticated) {
     clients.set(clientId, ws)
@@ -691,7 +702,7 @@ setInterval(() => {
     if (lastPong > 0 && Date.now() - lastPong > 40000) {
       log(`client ${id} stale (no pong), terminating`)
       ws.terminate()
-      clients.delete(id); clientLastPong.delete(id); clientLastActive.delete(id); terminalSubs.delete(id)
+      clients.delete(id); clientLastPong.delete(id); clientLastActive.delete(id); clientVisibility.delete(id); terminalSubs.delete(id)
       continue
     }
     if (ws.readyState === WebSocket.OPEN) ws.ping()

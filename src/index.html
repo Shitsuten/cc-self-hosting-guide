@@ -224,7 +224,9 @@ function connect() {
       case 'auth_required': $auth.classList.remove('hidden'); break
       case 'auth_ok':
         clientId = msg.client_id; ccAlive = msg.cc_alive
-        $auth.classList.add('hidden'); updateDot(); break
+        $auth.classList.add('hidden'); updateDot()
+        ws?.send(JSON.stringify({ type: 'visibility', visible: !document.hidden }))
+        break
       case 'auth_fail': $authErr.textContent = 'Wrong PIN'; break
       case 'cc_status': ccAlive = msg.alive; updateDot(); break
       case 'cc_busy': ccBusy = msg.busy; updateDot(); break
