@@ -1,0 +1,5 @@
+{
+  "teamId": "APPLE_TEAM_ID",
+  "keyId": "APNS_KEY_ID",
+  "keyPath": "AuthKey_APNS_KEY_ID.p8"
+}

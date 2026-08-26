@@ -13,7 +13,7 @@
 
 亮点：
 
-- **离线自动推送**：hub 检测到没有活跃的 WebSocket 客户端时，自动通过 Web Push 把 CC 的回复推到手机通知栏。不需要第三方推送服务，不需要额外后端
+- **离线自动推送**：浏览器可使用 Web Push；Ribose 可通过开发者提供的多频道 APNs broker 接收原生推送。Apple 密钥始终留在 broker，不分发给自建 Hub
 - **零摩擦通知授权**：PWA 的通知权限请求挂在发送按钮上——用户第一次按发送时弹出授权，既满足浏览器的 user gesture 要求，又不需要单独放一个"允许通知"按钮
 - **CC 存活分离**：hub 独立于 CC 运行。CC 崩了、重启了、换 session 了，前端不断线，只是状态灯变灰。CC 回来自动重连
 - **Chrome 侧边栏**：一键提取当前网页内容（标题、URL、选中文本、正文），预览确认后发送给 CC。浏览网页时随时把看到的东西喂给 CC，不用来回复制粘贴
@@ -48,7 +48,7 @@ Hub（常驻进程，负责转发 + nudge + 终端视图）
 
 | 文件 | 作用 |
 |------|------|
-| [`src/hub.ts`](src/hub.ts) | WebSocket hub：消息转发、tmux 注入、history、nudge、Web Push |
+| [`src/hub.ts`](src/hub.ts) | WebSocket hub：消息转发、tmux 注入、history、nudge、Web Push、Ribose APNs 代理 |
 | [`src/server.ts`](src/server.ts) | MCP bridge：CC 调 reply/edit 工具经过这里到 hub |
 | [`src/index.html`](src/index.html) | 前端：聊天 UI + 终端视图 + PWA + Push |
 | [`src/sw.js`](src/sw.js) | Service worker：接收 push 弹系统通知 |
@@ -63,6 +63,28 @@ npm run setup-vapid          # 生成 VAPID 密钥（push 用，可选）
 CHANNEL_PIN=1234 bun run hub.ts  # 启动 hub（PIN 可选，不设就无认证）
 # 然后配 CC 的 .mcp.json 指向 server.ts
 ```
+
+## Ribose 原生 APNs（朋友使用自己的服务器）
+
+Ribose 连接到朋友自己的 Hub 时，聊天连通并不等于 APNs 已连通。朋友的 Hub 还需要代理两个动作：注册该 iPhone 的设备 Token，以及在 CC 离线回复时请求发送通知。`src/hub.ts` 已包含这两个动作。
+
+向 Ribose App 的发布者私下索取一组 **每台 Hub 独立** 的 broker URL 和 Token，然后在服务器启动环境中配置：
+
+```sh
+export CHANNEL_NATIVE_PUSH_BROKER_URL='https://push.example.com/native-push/v1'
+export CHANNEL_NATIVE_PUSH_TOKEN='发布者分配的频道 Token'
+bun run hub.ts
+```
+
+配置完成后重启 Hub，再让测试者重新打开 Ribose；若 APNs 卡片仍显示错误，在 **Settings → Device & Privacy → Permissions & Device Data** 点击 **Retry**。TestFlight 构建必须注册为 `production` 环境。
+
+安全边界：
+
+- 不要把 Apple `.p8`、Key ID 或 Team ID交给测试者，也不要放进这台 Hub。
+- 不要把 `CHANNEL_NATIVE_PUSH_TOKEN` 提交到 GitHub；它只保存在服务器环境变量中。
+- 对外的 Hub 应使用 HTTPS/WSS，并用 nginx Basic Auth 等方式保护 HTTP API；Ribose 会复用 CC 连接里的 Authorization Header 调用 `/api/native-push/register`。
+- broker 在服务端把 Token 固定映射到一个频道，客户端不能通过修改 JSON 选择别人的设备。
+- 配置了原生 APNs 时，模板不会在发送失败后悄悄改走 PWA；未配置 APNs 时仍保留原有 Web Push。
 
 ## 关键文件（你自己项目里的）
 

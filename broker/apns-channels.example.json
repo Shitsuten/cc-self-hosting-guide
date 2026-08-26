@@ -1,0 +1,8 @@
+{
+  "channels": [
+    {
+      "id": "friend-01",
+      "token_hash": "SHA256_OF_THE_PRIVATE_PER_HUB_TOKEN"
+    }
+  ]
+}

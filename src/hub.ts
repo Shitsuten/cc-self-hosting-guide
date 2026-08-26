@@ -13,6 +13,8 @@
  *   CHANNEL_TMUX         — tmux session name (default: cc)
  *   CHANNEL_USER         — display name for the user (default: user)
  *   CHANNEL_ASSISTANT    — display name for CC (default: claude)
+ *   CHANNEL_NATIVE_PUSH_BROKER_URL — Ribose APNs broker base URL (optional)
+ *   CHANNEL_NATIVE_PUSH_TOKEN      — per-hub broker credential (optional)
  */
 
 import { WebSocketServer, WebSocket } from 'ws'
@@ -28,6 +30,9 @@ const PIN = process.env.CHANNEL_PIN ?? ''
 const TMUX_SESSION = process.env.CHANNEL_TMUX ?? 'cc'
 const USER_NAME = process.env.CHANNEL_USER ?? 'user'
 const ASSISTANT_NAME = process.env.CHANNEL_ASSISTANT ?? 'claude'
+const NATIVE_PUSH_BROKER_URL = (process.env.CHANNEL_NATIVE_PUSH_BROKER_URL ?? '').replace(/\/$/, '')
+const NATIVE_PUSH_TOKEN = process.env.CHANNEL_NATIVE_PUSH_TOKEN ?? ''
+const NATIVE_PUSH_ENABLED = Boolean(NATIVE_PUSH_BROKER_URL && NATIVE_PUSH_TOKEN)
 const SCRIPT_DIR = import.meta.dir
 const HISTORY_DIR = join(SCRIPT_DIR, 'history')
 const HISTORY_FILE = join(HISTORY_DIR, 'current.jsonl')
@@ -144,6 +149,23 @@ async function sendPushNotification(title: string, body: string) {
   }
 }
 
+async function sendNativePushNotification(title: string, body: string) {
+  if (!NATIVE_PUSH_ENABLED) throw new Error('native push broker is not configured')
+  const response = await fetch(`${NATIVE_PUSH_BROKER_URL}/send`, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${NATIVE_PUSH_TOKEN}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ title, body }),
+    signal: AbortSignal.timeout(10_000),
+  })
+  const result = await response.json() as { sent?: number; failed?: number; error?: string }
+  if (!response.ok || (result.failed ?? 0) > 0 || (result.sent ?? 0) < 1) {
+    throw new Error(result.error || `APNs delivery failed: ${JSON.stringify(result)}`)
+  }
+}
+
 // --- Client management ---
 const clients = new Map<string, WebSocket>()
 const clientLastPong = new Map<string, number>()
@@ -202,8 +224,13 @@ function handleBridgeMessage(raw: string) {
       }
       if (!anyActive) {
         const preview = (msg.text || '').slice(0, 80)
-        sendPushNotification(ASSISTANT_NAME, preview)
-          .catch(e => log('web push failed: ' + e))
+        if (NATIVE_PUSH_ENABLED) {
+          sendNativePushNotification(ASSISTANT_NAME, preview)
+            .catch(e => log('native APNs failed: ' + e))
+        } else {
+          sendPushNotification(ASSISTANT_NAME, preview)
+            .catch(e => log('web push failed: ' + e))
+        }
       }
       bridge?.send(JSON.stringify({
         _req_id: msg._req_id,
@@ -397,6 +424,45 @@ const httpServer = createServer(async (req, res) => {
   if (path === '/api/vapid-public-key') {
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ publicKey: vapidKeys.publicKey }))
+    return
+  }
+
+  // Ribose registers with its own CC origin. This hub forwards the device
+  // token to the developer-operated broker without exposing the APNs .p8 key
+  // or the per-hub broker credential to the iPhone.
+  if (path === '/api/native-push/register' && req.method === 'POST') {
+    if (!NATIVE_PUSH_ENABLED) {
+      res.writeHead(503, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: 'native APNs broker is not configured on this hub' }))
+      return
+    }
+    try {
+      const chunks: Buffer[] = []
+      let size = 0
+      for await (const rawChunk of req) {
+        const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk)
+        size += chunk.length
+        if (size > 64 * 1024) throw new Error('registration body is too large')
+        chunks.push(chunk)
+      }
+      const registration = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      const response = await fetch(`${NATIVE_PUSH_BROKER_URL}/register`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${NATIVE_PUSH_TOKEN}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(registration),
+        signal: AbortSignal.timeout(10_000),
+      })
+      const responseBody = await response.text()
+      res.writeHead(response.status, { 'Content-Type': 'application/json' })
+      res.end(responseBody)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      res.writeHead(502, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: 'native APNs registration failed', detail }))
+    }
     return
   }
   if (path === '/api/push/subscribe' && req.method === 'POST') {
