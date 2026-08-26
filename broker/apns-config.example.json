@@ -1,5 +1,22 @@
 {
-  "teamId": "APPLE_TEAM_ID",
-  "keyId": "APNS_KEY_ID",
-  "keyPath": "AuthKey_APNS_KEY_ID.p8"
+  "providers": [
+    {
+      "environment": "production",
+      "topics": [
+        "uk.satyricon.ribose"
+      ],
+      "teamId": "APPLE_TEAM_ID",
+      "keyId": "PRODUCTION_APNS_KEY_ID",
+      "keyPath": "AuthKey_PRODUCTION_APNS_KEY_ID.p8"
+    },
+    {
+      "environment": "sandbox",
+      "topics": [
+        "uk.satyricon.ribose"
+      ],
+      "teamId": "APPLE_TEAM_ID",
+      "keyId": "SANDBOX_APNS_KEY_ID",
+      "keyPath": "AuthKey_SANDBOX_APNS_KEY_ID.p8"
+    }
+  ]
 }

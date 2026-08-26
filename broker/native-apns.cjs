@@ -14,8 +14,7 @@ const ALLOWED_TOPICS = new Set(
 );
 const TOKEN_TTL_SECONDS = 50 * 60;
 
-let cachedProviderToken = null;
-let cachedProviderTokenIssuedAt = 0;
+const cachedProviderTokens = new Map();
 
 function loadJSON(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
@@ -36,18 +35,54 @@ function normalizeChannelId(value) {
   return channelId;
 }
 
-function loadConfig() {
+function normalizeProvider(provider) {
+  if (!provider || typeof provider !== 'object') return null;
+  const keyPath = path.resolve(BASE, provider.keyPath || 'AuthKey.p8');
+  if (!provider.teamId || !provider.keyId || !fs.existsSync(keyPath)) return null;
+  const topics = Array.isArray(provider.topics)
+    ? provider.topics.map(String)
+    : provider.topic
+      ? [String(provider.topic)]
+      : [];
+  const environment = provider.environment === 'production'
+    ? 'production'
+    : provider.environment === 'sandbox'
+      ? 'sandbox'
+      : null;
+  return {
+    teamId: String(provider.teamId),
+    keyId: String(provider.keyId),
+    keyPath,
+    topics,
+    environment,
+  };
+}
+
+function loadProviders() {
   const config = loadJSON(CONFIG_FILE, null);
-  if (!config) return null;
-  const keyPath = path.resolve(BASE, config.keyPath || 'AuthKey.p8');
-  if (!config.teamId || !config.keyId || !fs.existsSync(keyPath)) return null;
-  return { teamId: String(config.teamId), keyId: String(config.keyId), keyPath };
+  if (!config) return [];
+  if (Array.isArray(config.providers)) {
+    return config.providers.map(normalizeProvider).filter(Boolean);
+  }
+  const legacy = normalizeProvider(config);
+  return legacy ? [legacy] : [];
+}
+
+function providerForDevice(providers, device) {
+  const topic = String(device.bundle_id || '');
+  const environment = device.environment === 'production' ? 'production' : 'sandbox';
+  return providers.find(provider => (
+    (!provider.environment || provider.environment === environment)
+    && (!provider.topics.length || provider.topics.includes(topic))
+  )) || null;
 }
 
 function providerToken(config) {
   const now = Math.floor(Date.now() / 1000);
-  if (cachedProviderToken && now - cachedProviderTokenIssuedAt < TOKEN_TTL_SECONDS) {
-    return cachedProviderToken;
+  const cacheKey = `${config.keyId}:${config.keyPath}`;
+  const cached = cachedProviderTokens.get(cacheKey);
+  if (cached && now - cached.issuedAt < TOKEN_TTL_SECONDS) {
+    return cached.token;
   }
   const header = Buffer.from(JSON.stringify({ alg: 'ES256', kid: config.keyId })).toString('base64url');
   const claims = Buffer.from(JSON.stringify({ iss: config.teamId, iat: now })).toString('base64url');
@@ -56,9 +91,9 @@ function providerToken(config) {
     key: fs.readFileSync(config.keyPath),
     dsaEncoding: 'ieee-p1363',
   }).toString('base64url');
-  cachedProviderToken = `${signingInput}.${signature}`;
-  cachedProviderTokenIssuedAt = now;
-  return cachedProviderToken;
+  const token = `${signingInput}.${signature}`;
+  cachedProviderTokens.set(cacheKey, { token, issuedAt: now });
+  return token;
 }
 
 function registerDevice(registration) {
@@ -89,7 +124,7 @@ function registerDevice(registration) {
   saveJSON(DEVICES_FILE, devices);
   return {
     ok: true,
-    configured: Boolean(loadConfig()),
+    configured: loadProviders().length > 0,
     devices: devices.filter(device => device.channel_id === channelId).length,
     channel_id: channelId,
   };
@@ -145,11 +180,11 @@ function sendToDevice(device, message, config) {
 }
 
 async function sendNativePush(message) {
-  const config = loadConfig();
+  const providers = loadProviders();
   const channelId = normalizeChannelId(message.channel_id);
   const devices = loadJSON(DEVICES_FILE, []);
   const selected = devices.filter(device => device.channel_id === channelId);
-  if (!config) return { configured: false, sent: 0, failed: 0, devices: selected.length, channel_id: channelId };
+  if (!providers.length) return { configured: false, sent: 0, failed: 0, devices: selected.length, channel_id: channelId };
   if (!selected.length) return { configured: true, sent: 0, failed: 0, devices: 0, channel_id: channelId };
 
   const invalidTokens = new Set();
@@ -157,7 +192,10 @@ async function sendNativePush(message) {
   let failed = 0;
   const errors = {};
   for (const device of selected) {
-    const result = await sendToDevice(device, message, config);
+    const provider = providerForDevice(providers, device);
+    const result = provider
+      ? await sendToDevice(device, message, provider)
+      : { ok: false, status: 0, reason: 'NoProviderConfigured' };
     if (result.ok) sent += 1;
     else {
       failed += 1;
